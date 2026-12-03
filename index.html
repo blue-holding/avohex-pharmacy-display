@@ -1,0 +1,634 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>AVOHEX Pharmacy Display</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,600;1,800&family=Tajawal:wght@500;800&display=swap">
+<style>
+  /* Layout: full-bleed WebGL scene, small floating control bar at the bottom */
+  :root {
+    --ink: #0e2420;
+    --green: #1A4B44;
+    --lime: #6DB13B;
+    --chip: rgba(14, 36, 32, 0.72);
+    --chip-fg: #eef5f1;
+    --chip-on: #6DB13B;
+    --font-ar: "Tajawal", "Segoe UI", Tahoma, sans-serif;
+    --font-lat: "Montserrat", "Segoe UI", Arial, sans-serif;
+    color-scheme: dark;
+  }
+  html, body { height: 100%; }
+  body { background: var(--ink); color: var(--chip-fg); overflow: hidden; font-family: var(--font-ar); }
+  #stage { position: fixed; inset: 0; }
+  #stage canvas { display: block; width: 100%; height: 100%; }
+
+  .brand {
+    position: fixed;
+    top: calc(14px + env(safe-area-inset-top, 0px));
+    right: calc(16px + env(safe-area-inset-right, 0px));
+    background: var(--chip); backdrop-filter: blur(8px);
+    padding: 10px 16px; border-radius: 12px; direction: rtl; text-align: right;
+    max-width: calc(100vw - 32px);
+  }
+  .brand b { font-family: var(--font-lat); font-style: italic; font-weight: 800; letter-spacing: .02em; }
+  .brand b span { font-style: normal; font-weight: 400; color: var(--lime); }
+  .brand small { display: block; opacity: .75; font-size: 12px; margin-top: 2px; }
+
+  .bar {
+    position: fixed; left: 50%; transform: translateX(-50%);
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 6px;
+    background: var(--chip); backdrop-filter: blur(8px);
+    padding: 6px; border-radius: 14px; direction: rtl;
+    max-width: calc(100vw - 32px);
+  }
+  .bar button {
+    font: 500 14px/1 var(--font-ar); color: var(--chip-fg);
+    background: transparent; border: 1px solid rgba(255,255,255,.16);
+    padding: 9px 14px; border-radius: 9px; cursor: pointer;
+  }
+  .bar button:hover { border-color: var(--chip-on); }
+  .bar button[aria-pressed="true"] { background: var(--chip-on); border-color: var(--chip-on); color: var(--ink); }
+  .bar button:focus-visible { outline: 2px solid var(--chip-on); outline-offset: 2px; }
+
+  .hint { position: fixed; left: calc(16px + env(safe-area-inset-left, 0px)); top: calc(14px + env(safe-area-inset-top, 0px));
+    font-size: 12px; opacity: .6; direction: rtl; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 16px; background: var(--ink); }
+  #loading[hidden] { display: none; }
+  body.shot .brand, body.shot .bar, body.shot .hint { display: none; }
+  @media (max-width: 560px) { .hint { display: none; } }
+</style>
+
+<div id="stage"></div>
+<div id="loading">جاري تجهيز المشهد…</div>
+<div class="brand"><b>AVOHEX <span>Lozenges</span></b><small>تصوّر ركن العرض داخل الصيدلية</small></div>
+<div class="hint">اسحب للدوران · عجلة الماوس للتقريب</div>
+<div class="bar" role="toolbar" aria-label="زوايا الكاميرا">
+  <button id="v-front" aria-pressed="true">أمامي</button>
+  <button id="v-angle" aria-pressed="false">زاوية جانبية</button>
+  <button id="v-sticker" aria-pressed="false">ستيكر الأرضية</button>
+  <button id="v-wide" aria-pressed="false">الصيدلية كاملة</button>
+  <button id="v-spin" aria-pressed="false">دوران تلقائي</button>
+</div>
+
+<script src="textures.js"></script>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { VignetteShader } from 'three/addons/shaders/VignetteShader.js';
+
+const GREEN = '#03544C', LIME = '#6DB13B';
+if (location.hash === '#shot') document.body.classList.add('shot');
+
+// ---------- renderer / scene ----------
+const stage = document.getElementById('stage');
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(stage.clientWidth, stage.clientHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NoToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+stage.appendChild(renderer.domElement);
+const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#dfe3e0');
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(renderer), 0.04).texture;
+scene.environmentIntensity = 0.25;
+
+const camera = new THREE.PerspectiveCamera(42, stage.clientWidth / stage.clientHeight, 0.05, 60);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.minDistance = 1.0;
+controls.maxDistance = 8.5;
+controls.maxPolarAngle = Math.PI * 0.49;
+
+// post-processing: ambient occlusion gives the contact shading of a real room
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(stage.clientWidth, stage.clientHeight, { type: THREE.HalfFloatType, samples: 4 }));
+composer.addPass(new RenderPass(scene, camera));
+const aoPass = new GTAOPass(scene, camera, stage.clientWidth, stage.clientHeight);
+aoPass.updateGtaoMaterial({ radius: 0.25, distanceExponent: 2, thickness: 0.5, scale: 1.0, samples: 16 });
+aoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 8, normalPhi: 6, radius: 3, rings: 2, samples: 8 });
+composer.addPass(aoPass);
+const vignette = new ShaderPass(VignetteShader);
+vignette.uniforms.offset.value = 0.95; vignette.uniforms.darkness.value = 1.05;
+composer.addPass(vignette);
+composer.addPass(new OutputPass());
+
+// ---------- helpers ----------
+function loadImg(src) {
+  return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+}
+function texFrom(source) {
+  const t = source instanceof HTMLCanvasElement ? new THREE.CanvasTexture(source) : new THREE.Texture(source);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = maxAniso; t.needsUpdate = true;
+  return t;
+}
+const std = (o) => new THREE.MeshStandardMaterial(o);
+function shadowAll(obj, cast = true, receive = true) {
+  obj.traverse(m => { if (m.isMesh) { m.castShadow = cast; m.receiveShadow = receive; } });
+  return obj;
+}
+function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; }
+
+async function fontsReady() {
+  const wants = ['800 100px Tajawal', '500 100px Tajawal', 'italic 800 100px Montserrat', '400 100px Montserrat'];
+  try {
+    await Promise.race([
+      Promise.all(wants.map(f => document.fonts.load(f, 'عناية AVOHEX'))),
+      new Promise(r => setTimeout(r, 4000))
+    ]);
+  } catch (e) { /* fall back to system fonts */ }
+}
+
+// ---------- canvas textures ----------
+function hexPattern(ctx, w, h, size, color, lw) {
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = lw;
+  const dx = size * Math.sqrt(3), dy = size * 1.5;
+  for (let row = -1; row * dy < h + size; row++) {
+    for (let col = -1; col * dx < w + dx; col++) {
+      const cx = col * dx + (row % 2 ? dx / 2 : 0), cy = row * dy;
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = Math.PI / 6 + k * Math.PI / 3;
+        const x = cx + size * Math.cos(a), y = cy + size * Math.sin(a);
+        k ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      }
+      ctx.closePath(); ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+// Arabic-safe curved text: render the shaped line flat, then bend it slice by slice along the arc.
+function arcText(ctx, text, font, color, cx, cy, r, ang) {
+  const [off, o] = canvas(10, 10);
+  o.font = font;
+  const px = parseInt(font.match(/(\d+)px/)[1], 10);
+  const w = Math.ceil(o.measureText(text).width) + 24, h = Math.ceil(px * 1.6);
+  off.width = w; off.height = h;
+  o.font = font; o.fillStyle = color; o.textAlign = 'center'; o.textBaseline = 'middle'; o.direction = 'rtl';
+  o.fillText(text, w / 2, h / 2 + px * 0.08);
+  const lower = Math.sin(ang) > 0.05;
+  const step = 2;
+  for (let x = 0; x < w; x += step) {
+    const t = (x + step / 2 - w / 2) / r;
+    const a = lower ? ang - t : ang + t;
+    ctx.save();
+    ctx.translate(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    ctx.rotate(lower ? a - Math.PI / 2 : a + Math.PI / 2);
+    ctx.drawImage(off, x, 0, step, h, -step / 2, -h / 2, step + 0.8, h);
+    ctx.restore();
+  }
+}
+
+function makeStickerCanvas(icons) {
+  const S = 2048, c = S / 2;
+  const [cv, ctx] = canvas(S, S);
+  // white base disc with faint hex pattern
+  ctx.save();
+  ctx.beginPath(); ctx.arc(c, c, c - 2, 0, Math.PI * 2); ctx.closePath(); ctx.clip();
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, S, S);
+  hexPattern(ctx, S, S, 92, 'rgba(26,75,68,0.07)', 5);
+  // soft glow behind centre text
+  const g = ctx.createRadialGradient(c, c, 0, c, c, 560);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, S, S);
+  ctx.restore();
+  // outer rings
+  ctx.lineWidth = 14; ctx.strokeStyle = GREEN;
+  ctx.beginPath(); ctx.arc(c, c, c - 9, 0, Math.PI * 2); ctx.stroke();
+  ctx.lineWidth = 8; ctx.strokeStyle = LIME;
+  ctx.beginPath(); ctx.arc(c, c, c - 34, 0, Math.PI * 2); ctx.stroke();
+  // main dark-green band
+  const Ri = 560, Ro = 730, Rm = (Ri + Ro) / 2;
+  ctx.fillStyle = GREEN;
+  ctx.beginPath(); ctx.arc(c, c, Ro, 0, Math.PI * 2); ctx.arc(c, c, Ri, 0, Math.PI * 2, true); ctx.fill('evenodd');
+
+  const items = [
+    { ang: -Math.PI / 2, label: 'حمايــة', img: icons.shield, kind: 'shield' },
+    { ang: Math.PI * 5 / 6, label: 'تلطيــف', img: icons.soothe, kind: 'circle' },
+    { ang: Math.PI / 6, label: 'تخفيف الألم', img: icons.pain, kind: 'circle' },
+  ];
+  // small lime dots between the three benefits
+  for (const a of [-Math.PI / 6, Math.PI / 2, Math.PI * 7 / 6]) {
+    ctx.fillStyle = LIME;
+    for (const d of [-0.06, 0, 0.06]) {
+      ctx.beginPath(); ctx.arc(c + Math.cos(a + d) * Rm, c + Math.sin(a + d) * Rm, d ? 9 : 14, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  for (const it of items) {
+    arcText(ctx, it.label, '800 98px Tajawal, "Segoe UI", Tahoma, sans-serif', '#ffffff', c, c, Rm, it.ang);
+    const R = 862, ir = 118;
+    const x = c + Math.cos(it.ang) * R, y = c + Math.sin(it.ang) * R;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.18)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 6;
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x, y, ir + 12, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, y, ir, 0, Math.PI * 2); ctx.clip();
+    ctx.fillStyle = it.kind === 'shield' ? GREEN : LIME; ctx.fillRect(x - ir, y - ir, ir * 2, ir * 2);
+    // keep the icon upright for someone standing in front of the sticker
+    if (it.kind === 'circle') {
+      const s = ir * 2 / 0.93; ctx.drawImage(it.img, x - s / 2, y - s / 2, s, s);
+    } else {
+      const s = ir * 1.6, k = it.img.height / it.img.width;
+      ctx.drawImage(it.img, x - s / 2, y - s * k / 2, s, s * k);
+    }
+    ctx.restore();
+  }
+  // centre lockup
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = GREEN; ctx.font = 'italic 800 172px Montserrat, "Segoe UI", Arial, sans-serif';
+  ctx.fillText('AVOHEX', c, c - 100);
+  ctx.fillStyle = LIME; ctx.font = '400 138px Montserrat, "Segoe UI", Arial, sans-serif';
+  ctx.fillText('Lozenges', c, c + 40);
+  ctx.strokeStyle = 'rgba(26,75,68,0.25)'; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(c - 160, c + 100); ctx.lineTo(c + 160, c + 100); ctx.stroke();
+  ctx.direction = 'rtl';
+  ctx.fillStyle = GREEN; ctx.font = '800 118px Tajawal, "Segoe UI", Tahoma, sans-serif';
+  ctx.fillText('عناية ثلاثية', c, c + 235);
+  ctx.fillStyle = LIME;
+  ctx.fillText('لراحة الحلق', c, c + 370);
+  return cv;
+}
+
+function makeTileCanvas() {
+  const [cv, ctx] = canvas(1024, 1024);
+  const n = 4, s = 1024 / n;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    // polished porcelain: near-uniform tone, faint soft veining, fine grain
+    const v = 214 + Math.floor(Math.random() * 6);
+    ctx.fillStyle = `rgb(${v},${v - 1},${v - 4})`; ctx.fillRect(i * s, j * s, s, s);
+    ctx.save(); ctx.beginPath(); ctx.rect(i * s, j * s, s, s); ctx.clip();
+    for (let k = 0; k < 5; k++) {
+      ctx.strokeStyle = `rgba(160,152,142,${0.04 + Math.random() * 0.05})`; ctx.lineWidth = 1 + Math.random() * 3;
+      ctx.beginPath(); let px = i * s + Math.random() * s, py = j * s; ctx.moveTo(px, py);
+      for (let t = 0; t < 8; t++) { px += (Math.random() - 0.5) * 60; py += s / 8; ctx.lineTo(px, py); }
+      ctx.stroke();
+    }
+    for (let k = 0; k < 900; k++) {
+      ctx.fillStyle = `rgba(${Math.random() < 0.5 ? '255,255,255' : '120,112,104'},${Math.random() * 0.08})`;
+      ctx.fillRect(i * s + Math.random() * s, j * s + Math.random() * s, 2, 2);
+    }
+    ctx.restore();
+  }
+  ctx.strokeStyle = '#d0cbc4'; ctx.lineWidth = 3;
+  for (let i = 0; i <= n; i++) {
+    ctx.beginPath(); ctx.moveTo(i * s, 0); ctx.lineTo(i * s, 1024); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i * s); ctx.lineTo(1024, i * s); ctx.stroke();
+  }
+  return cv;
+}
+
+function makeSignCanvas() {
+  const [cv, ctx] = canvas(1600, 360);
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 1600, 360);
+  // green cross on the right (reading start for Arabic)
+  ctx.fillStyle = LIME;
+  const cx = 1380, cy = 180, a = 70, b = 24;
+  ctx.fillRect(cx - b * 1.5, cy - a * 1.6, b * 3, a * 3.2);
+  ctx.fillRect(cx - a * 1.6, cy - b * 1.5, a * 3.2, b * 3);
+  ctx.fillStyle = GREEN; ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.direction = 'rtl';
+  ctx.font = '800 190px Tajawal, "Segoe UI", Tahoma, sans-serif';
+  ctx.fillText('صيدلية', 1200, 196);
+  ctx.font = '500 70px Montserrat, "Segoe UI", Arial, sans-serif'; ctx.textAlign = 'left'; ctx.direction = 'ltr';
+  ctx.fillStyle = 'rgba(26,75,68,0.55)'; ctx.fillText('PHARMACY', 90, 196);
+  return cv;
+}
+
+function makeBoxLabelCanvas() {
+  const [cv, ctx] = canvas(256, 256);
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#d8d8d8'; ctx.fillRect(0, 150, 256, 60);
+  ctx.fillStyle = '#9a9a9a';
+  ctx.fillRect(30, 50, 150, 22); ctx.fillRect(30, 86, 100, 12);
+  return cv;
+}
+
+// ---------- build ----------
+async function build() {
+  await fontsReady();
+  const T = {};
+  await Promise.all(Object.entries(window.TEX).map(async ([k, v]) => { T[k] = await loadImg(v); }));
+  const tex = (k) => texFrom(T[k]);
+
+  // lights
+  scene.add(new THREE.HemisphereLight('#fffdf8', '#bdb6ab', 0.34));
+  // key light from the ceiling, slightly in front, so shadows fall just behind and under each piece
+  const sun = new THREE.DirectionalLight('#fff6ea', 0.66);
+  sun.position.set(1.4, 7.5, 3.2); sun.target.position.set(0, 0, -1);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(4096, 4096);
+  Object.assign(sun.shadow.camera, { left: -7.5, right: 7.5, top: 6.5, bottom: -6.5, near: 0.5, far: 20 });
+  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02; sun.shadow.radius = 4;
+  scene.add(sun, sun.target);
+  const fill = new THREE.PointLight('#ffffff', 1.0, 9, 1.6); fill.position.set(0, 3.1, 0.5); scene.add(fill);
+
+  // room
+  const W = 14, D = 10, H = 3.4, BACK = -4.5;
+  const tile = texFrom(makeTileCanvas());
+  tile.wrapS = tile.wrapT = THREE.RepeatWrapping; tile.repeat.set(W / 2.4, D / 2.4);
+  // polished floor: a mirror underneath, the tiles on top letting ~12% of the reflection through
+  const mirror = new Reflector(new THREE.PlaneGeometry(W, D), {
+    clipBias: 0.003, color: 0xb8b8b8,
+    textureWidth: Math.round(stage.clientWidth * 0.75), textureHeight: Math.round(stage.clientHeight * 0.75),
+  });
+  mirror.rotation.x = -Math.PI / 2; mirror.position.set(0, -0.001, BACK + D / 2); scene.add(mirror);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D),
+    std({ map: tile, roughness: 0.55, metalness: 0, envMapIntensity: 0.3, transparent: true, opacity: 0.93 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.z = BACK + D / 2; floor.receiveShadow = true; scene.add(floor);
+
+  const wallMat = new THREE.MeshLambertMaterial({ color: '#e6eae8', emissive: '#e6eae8', emissiveIntensity: 0.5 });
+  const wallBack = new THREE.Mesh(new THREE.PlaneGeometry(W, H), wallMat);
+  wallBack.position.set(0, H / 2, BACK); wallBack.receiveShadow = true; scene.add(wallBack);
+  const wallL = new THREE.Mesh(new THREE.PlaneGeometry(D, H), wallMat);
+  wallL.rotation.y = Math.PI / 2; wallL.position.set(-W / 2, H / 2, BACK + D / 2); wallL.receiveShadow = true; scene.add(wallL);
+  const wallR = wallL.clone(); wallR.rotation.y = -Math.PI / 2; wallR.position.x = W / 2; scene.add(wallR);
+  const wallF = new THREE.Mesh(new THREE.PlaneGeometry(W, H), wallMat);
+  wallF.rotation.y = Math.PI; wallF.position.set(0, H / 2, BACK + D); scene.add(wallF);
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), std({ color: '#fbfbfa', roughness: 1 }));
+  ceil.rotation.x = Math.PI / 2; ceil.position.set(0, H, BACK + D / 2); scene.add(ceil);
+  // skirting
+  const skirtMat = std({ color: GREEN, roughness: 0.6 });
+  const skirt = new THREE.Mesh(new THREE.BoxGeometry(W, 0.1, 0.02), skirtMat); skirt.position.set(0, 0.05, BACK + 0.01); scene.add(skirt);
+  const skirtL = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.1, D), skirtMat); skirtL.position.set(-W / 2 + 0.01, 0.05, BACK + D / 2); scene.add(skirtL);
+  const skirtR = skirtL.clone(); skirtR.position.x = W / 2 - 0.01; scene.add(skirtR);
+  // ceiling light panels
+  const panelMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+  for (let x = -4.5; x <= 4.5; x += 3) for (let z = BACK + 1.5; z < BACK + D; z += 2.8) {
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.3), panelMat);
+    p.rotation.x = Math.PI / 2; p.position.set(x, H - 0.005, z); scene.add(p);
+  }
+
+  // shelving with products
+  const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+  const boxMat = std({ map: texFrom(makeBoxLabelCanvas()), roughness: 0.55 });
+  const bottleGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 18);
+  const bottleMat = std({ roughness: 0.35 });
+  const MAX = 3000;
+  const boxes = new THREE.InstancedMesh(boxGeo, boxMat, MAX);
+  const bottles = new THREE.InstancedMesh(bottleGeo, bottleMat, 1200);
+  boxes.castShadow = false; boxes.receiveShadow = true; bottles.receiveShadow = true;
+  let nb = 0, nbt = 0;
+  // muted packaging so the shelves stay quiet behind the AVOHEX set
+  const palette = ['#eeeeec', '#e6e6e2', '#dcdfdd', '#d3dbd7', '#d6dbe1', '#e0d9d2', '#ccd8d1', '#d2d7dc'];
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), col = new THREE.Color();
+  const shelfMat = std({ color: '#e9eae8', roughness: 0.5 });
+  const backMat = std({ color: '#cdd6d2', roughness: 0.85 });
+  const stripMat = std({ color: '#cdd8d2', roughness: 0.6 });
+
+  function shelfRun(len, pos, rotY) {
+    const g = new THREE.Group(); g.position.copy(pos); g.rotation.y = rotY; scene.add(g);
+    const depth = 0.42, top = 2.35, levels = [0.12, 0.58, 1.04, 1.5, 1.96];
+    const back = new THREE.Mesh(new THREE.BoxGeometry(len, top, 0.02), backMat); back.position.set(len / 2, top / 2, 0.01); g.add(back);
+    const units = Math.round(len / 1.1);
+    const uw = len / units;
+    for (let u = 0; u <= units; u++) {
+      const side = new THREE.Mesh(new THREE.BoxGeometry(0.03, top, depth), shelfMat); side.position.set(u * uw, top / 2, depth / 2); g.add(side);
+    }
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(len, 0.12, depth), std({ color: '#d3d9d6', roughness: 0.7 }));
+    plinth.position.set(len / 2, 0.06, depth / 2); g.add(plinth);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(len + 0.04, 0.04, depth + 0.03), shelfMat); cap.position.set(len / 2, top, depth / 2); g.add(cap);
+    g.updateMatrixWorld(true);
+    for (const y of levels) {
+      const sh = new THREE.Mesh(new THREE.BoxGeometry(len, 0.025, depth), shelfMat); sh.position.set(len / 2, y, depth / 2); g.add(sh);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(len, 0.035, 0.008), stripMat); strip.position.set(len / 2, y - 0.005, depth + 0.004); g.add(strip);
+      if (y > 1.9) continue;
+      for (let u = 0; u < units; u++) {
+        let x = u * uw + 0.04; const end = (u + 1) * uw - 0.04;
+        const runColor = palette[Math.floor(Math.random() * palette.length)];
+        while (x < end) {
+          if (Math.random() < 0.18) { x += 0.1 + Math.random() * 0.15; continue; } // leave breathing gaps
+          const isBottle = Math.random() < 0.15;
+          const w = isBottle ? 0.05 + Math.random() * 0.05 : 0.06 + Math.random() * 0.1;
+          if (x + w > end) break;
+          const h = isBottle ? 0.1 + Math.random() * 0.14 : 0.1 + Math.random() * 0.24;
+          const d = isBottle ? w : 0.1 + Math.random() * 0.18;
+          const c = Math.random() < 0.6 ? runColor : palette[Math.floor(Math.random() * palette.length)];
+          const lp = new THREE.Vector3(x + w / 2, y + 0.0125 + h / 2, depth - 0.03 - d / 2);
+          const wp = lp.applyMatrix4(g.matrixWorld);
+          q.setFromEuler(new THREE.Euler(0, rotY, 0));
+          m4.compose(wp, q, new THREE.Vector3(w, h, d));
+          col.set(c);
+          if (isBottle && nbt < 1200) { bottles.setMatrixAt(nbt, m4); bottles.setColorAt(nbt, col); nbt++; }
+          else if (!isBottle && nb < MAX) { boxes.setMatrixAt(nb, m4); boxes.setColorAt(nb, col); nb++; }
+          x += w + 0.008 + Math.random() * 0.01;
+        }
+      }
+    }
+    shadowAll(g, false, true);
+  }
+  shelfRun(12.6, new THREE.Vector3(-6.3, 0, BACK), 0);                 // back wall
+  shelfRun(6.6, new THREE.Vector3(-W / 2, 0, BACK + 7.2), Math.PI / 2); // left wall
+  shelfRun(3.0, new THREE.Vector3(W / 2, 0, BACK + 0.6), -Math.PI / 2); // right wall, behind dispensing counter
+  boxes.count = nb; bottles.count = nbt;
+  scene.add(boxes, bottles);
+
+  // pharmacy sign above back shelves
+  const signTex = texFrom(makeSignCanvas());
+  const sign = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.54, 0.06), [
+    std({ color: '#ffffff' }), std({ color: '#ffffff' }), std({ color: '#ffffff' }), std({ color: '#ffffff' }),
+    std({ map: signTex, emissiveMap: signTex, emissive: '#ffffff', emissiveIntensity: 0.12, roughness: 0.4 }),
+    std({ color: '#ffffff' })
+  ]);
+  sign.position.set(0, 2.88, BACK + 0.05); scene.add(sign);
+
+  // dispensing counter on the right
+  const desk = new THREE.Group(); desk.position.set(5.1, 0, -1.2); scene.add(desk);
+  const deskBody = new THREE.Mesh(new RoundedBoxGeometry(0.7, 1.0, 3.2, 3, 0.03), std({ color: '#f7f7f5', roughness: 0.5 }));
+  deskBody.position.y = 0.5; desk.add(deskBody);
+  const deskStripe = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.12, 3.2), std({ color: GREEN })); deskStripe.position.set(-0.352, 0.82, 0); desk.add(deskStripe);
+  const deskTop = new THREE.Mesh(new RoundedBoxGeometry(0.8, 0.05, 3.3, 3, 0.02), std({ color: '#d2c4b3', roughness: 0.6 }));
+  deskTop.position.y = 1.02; desk.add(deskTop);
+  const screen = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.26, 0.38), std({ color: '#222', roughness: 0.3, metalness: 0.2 }));
+  screen.position.set(0.05, 1.25, 0.6); desk.add(screen);
+  const screenStand = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.06, 0.12, 12), std({ color: '#333' })); screenStand.position.set(0.08, 1.1, 0.6); desk.add(screenStand);
+  shadowAll(desk);
+
+  // ---------- AVOHEX display set: same order as the supplied layout, on an arc around the floor sticker ----------
+  const STICKER = new THREE.Vector3(0, 0, -0.1);   // ~1.9 m clear of the back shelves
+  const ARC_R = 2.0;                               // sticker centre to the front face of each piece
+  const display = new THREE.Group(); scene.add(display);
+  function place(g, deg, extraR = 0) {
+    const t = THREE.MathUtils.degToRad(deg), r = ARC_R + extraR;
+    g.position.set(STICKER.x + r * Math.sin(t), 0, STICKER.z - r * Math.cos(t));
+    g.rotation.y = -t;                             // face the sticker centre
+    display.add(g);
+  }
+  const alu = std({ color: '#c9ccd0', metalness: 0.85, roughness: 0.28 });
+  const chrome = std({ color: '#e6e8ea', metalness: 1, roughness: 0.15 });
+  const greenMat = new THREE.MeshLambertMaterial({ color: GREEN, emissive: GREEN, emissiveIntensity: 0.6 });
+  const whiteMat = new THREE.MeshLambertMaterial({ color: '#f4f5f4', emissive: '#f4f5f4', emissiveIntensity: 0.6 });
+  // matte print: no specular haze, so the artwork keeps its true colours
+  const printed = (k) => { const t = tex(k); return new THREE.MeshLambertMaterial({ map: t, emissive: '#ffffff', emissiveMap: t, emissiveIntensity: 0.68 }); };
+
+  // contact shadow blob
+  const [blobC, blobX] = canvas(128, 128);
+  const rg = blobX.createRadialGradient(64, 64, 0, 64, 64, 64);
+  rg.addColorStop(0, 'rgba(0,0,0,0.38)'); rg.addColorStop(1, 'rgba(0,0,0,0)');
+  blobX.fillStyle = rg; blobX.fillRect(0, 0, 128, 128);
+  const blobTex = new THREE.CanvasTexture(blobC);
+  function blob(g, x, z, sx, sz) {
+    const b = new THREE.Mesh(new THREE.PlaneGeometry(sx, sz), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: 0.7 }));
+    b.rotation.x = -Math.PI / 2; b.position.set(x, 0.004, z); g.add(b);
+  }
+
+  function rollup(k) {
+    const g = new THREE.Group();
+    const bw = 0.85, bh = 2.0, base = 0.08;
+    const front = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), printed(k));
+    front.position.y = base + bh / 2; g.add(front);
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), std({ color: '#e9ecea', roughness: 0.8 }));
+    back.rotation.y = Math.PI; back.position.set(0, base + bh / 2, -0.001); g.add(back);
+    const cassette = new THREE.Mesh(new RoundedBoxGeometry(bw + 0.04, base, 0.11, 3, 0.03), alu);
+    cassette.position.y = base / 2; g.add(cassette);
+    for (const fx of [-0.34, 0.34]) {
+      const foot = new THREE.Mesh(new RoundedBoxGeometry(0.05, 0.02, 0.36, 2, 0.008), alu);
+      foot.position.set(fx, 0.01, -0.02); g.add(foot);
+    }
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, bw + 0.02, 12), alu);
+    rail.rotation.z = Math.PI / 2; rail.position.y = base + bh + 0.004; g.add(rail);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, bh, 8), alu);
+    pole.position.set(0, base + bh / 2, -0.03); g.add(pole);
+    shadowAll(g); blob(g, 0, 0, 1.2, 0.5);
+    return g;
+  }
+
+  function cubeTower(fronts, sides, outward) {
+    const g = new THREE.Group(), s = 0.5, x = 0;
+    fronts.forEach((k, i) => {
+      const isGreen = /cube(L2|R1|R3)/.test(k);
+      const topMat = isGreen ? greenMat : whiteMat;
+      const side = printed(sides[i]);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), [side, side, topMat, topMat, printed(k), side]);
+      m.position.set(x + (i === 1 ? outward * 0.07 : 0), s / 2 + i * (s + 0.002), 0);
+      m.rotation.y = i === 1 ? outward * -0.06 : 0;
+      g.add(shadowAll(m));
+    });
+    blob(g, 0, 0, 0.95, 0.95);
+    return g;
+  }
+
+  function booth() {
+    const g = new THREE.Group();
+    const cw = 1.0, ch = 1.0, cd = 0.5;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(cw, ch, cd), [greenMat, greenMat, whiteMat, whiteMat, printed('counter'), greenMat]);
+    body.position.set(0, ch / 2, -cd / 2 + 0.0); g.add(body);
+    const topSlab = new THREE.Mesh(new RoundedBoxGeometry(cw + 0.04, 0.03, cd + 0.04, 2, 0.01), whiteMat);
+    topSlab.position.set(0, ch + 0.015, -cd / 2); g.add(topSlab);
+    const poleZ = -cd + 0.06, hb = 2.0, hh = 0.25;
+    for (const px of [-0.47, 0.47]) {
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, hb - ch - 0.03, 16), chrome);
+      p.position.set(px, (ch + 0.03 + hb) / 2, poleZ); g.add(p);
+    }
+    const header = new THREE.Mesh(new THREE.BoxGeometry(cw, hh, 0.05), [greenMat, greenMat, greenMat, greenMat, printed('header'), printed('header')]);
+    header.position.set(0, hb + hh / 2, poleZ); g.add(header);
+    shadowAll(g); blob(g, 0, -0.25, 1.5, 0.9);
+    return g;
+  }
+
+  // left → right, as in the artwork; angles measured from the line straight behind the sticker
+  place(cubeTower(['cubeL3', 'cubeL2', 'cubeL1'], ['cubeR1', 'cubeR2', 'cubeR3'], -1), -70, 0.25);
+  place(rollup('rollL'), -36);
+  place(booth(), 0);
+  place(rollup('rollR'), 36);
+  place(cubeTower(['cubeR3', 'cubeR2', 'cubeR1'], ['cubeL1', 'cubeL2', 'cubeL3'], 1), 70, 0.25);
+
+  // ---------- floor sticker ----------
+  const stickerTex = texFrom(makeStickerCanvas({ shield: T.icoShield, soothe: T.icoSoothe, pain: T.icoPain }));
+  const sticker = new THREE.Mesh(new THREE.CircleGeometry(0.8, 128),
+    new THREE.MeshLambertMaterial({ map: stickerTex, emissive: '#ffffff', emissiveMap: stickerTex, emissiveIntensity: 0.55, polygonOffset: true, polygonOffsetFactor: -2 }));
+  sticker.rotation.x = -Math.PI / 2; sticker.position.set(STICKER.x, 0.003, STICKER.z); sticker.receiveShadow = true;
+  scene.add(sticker);
+
+  document.getElementById('loading').hidden = true;
+}
+
+// ---------- camera views ----------
+const views = {
+  front:   { pos: [0, 1.6, 4.4],    tgt: [0, 0.85, -1.0] },
+  angle:   { pos: [-3.0, 1.7, 4.3], tgt: [0.4, 0.85, -1.0] },
+  sticker: { pos: [0, 3.1, 2.3],    tgt: [0, 0, -0.4] },
+  wide:    { pos: [5.0, 2.8, 5.0],  tgt: [0, 0.8, -1.2] },
+};
+let anim = null;
+function goView(name, instant) {
+  const v = views[name];
+  const from = { p: camera.position.clone(), t: controls.target.clone() };
+  const to = { p: new THREE.Vector3(...v.pos), t: new THREE.Vector3(...v.tgt) };
+  document.querySelectorAll('.bar button:not(#v-spin)').forEach(b => b.setAttribute('aria-pressed', String(b.id === 'v-' + name)));
+  if (instant || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    camera.position.copy(to.p); controls.target.copy(to.t); controls.update(); return;
+  }
+  anim = { from, to, t0: performance.now(), dur: 1100 };
+}
+for (const n of Object.keys(views)) document.getElementById('v-' + n).addEventListener('click', () => goView(n));
+const spinBtn = document.getElementById('v-spin');
+spinBtn.addEventListener('click', () => {
+  controls.autoRotate = !controls.autoRotate; controls.autoRotateSpeed = 0.6;
+  spinBtn.setAttribute('aria-pressed', String(controls.autoRotate));
+});
+controls.addEventListener('start', () => { anim = null; });
+// render a still at a fixed size (used to export the PNG renders)
+function shot(view, w, h) {
+  renderer.setPixelRatio(1); renderer.setSize(w, h, false);
+  composer.setPixelRatio(1); composer.setSize(w, h);
+  camera.aspect = w / h; camera.fov = 42; camera.updateProjectionMatrix();
+  goView(view, true); composer.render();
+  return renderer.domElement.toDataURL('image/png');
+}
+window.__scene = { camera, controls, goView, renderer, scene, shot, aoPass };
+
+function clampCamera() {
+  const p = camera.position;
+  p.x = THREE.MathUtils.clamp(p.x, -6.6, 6.6);
+  p.y = THREE.MathUtils.clamp(p.y, 0.3, 3.2);
+  p.z = THREE.MathUtils.clamp(p.z, -3.9, 5.2);
+}
+
+function onResize() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w, h); composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.fov = w / h < 0.9 ? 62 : 42;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', onResize);
+onResize();
+goView('front', true);
+
+function tick(now) {
+  if (anim) {
+    let k = Math.min(1, (now - anim.t0) / anim.dur); k = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+    camera.position.lerpVectors(anim.from.p, anim.to.p, k);
+    controls.target.lerpVectors(anim.from.t, anim.to.t, k);
+    if (k >= 1) anim = null;
+  }
+  controls.update(); clampCamera();
+  composer.render();
+  requestAnimationFrame(tick);
+}
+
+build().then(() => requestAnimationFrame(tick)).catch(err => {
+  document.getElementById('loading').textContent = 'تعذر تحميل المشهد: ' + err.message;
+  console.error(err);
+});
+</script>
+
+</body></html>
